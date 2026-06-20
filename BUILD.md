@@ -12,6 +12,10 @@ graph under a token budget. A frontier model (Qwen) does the reasoning; Scout do
 the remembering. The user's memory stays on their machine; only the current turn's
 small ranked slice is sent to the model.
 
+Memory is not only hand-authored notes. A conversation scraper (the Ingestor) folds
+past conversations into the same markdown graph — redacted at ingest — so Scout can
+recall what was said in earlier chats, not just what the user wrote down.
+
 ## The rules (do not break these)
 
 1. **No vectors, no embeddings, no vector database.** Retrieval is a bounded walk
@@ -23,6 +27,9 @@ small ranked slice is sent to the model.
 3. **Memory is local.** The corpus never leaves the user's device. The cloud
    service is stateless and stores nothing between calls.
 4. **Stay portable.** Near-dependency-free pure Rust; runs anywhere.
+5. **Redact secrets on ingest.** The conversation scraper must strip credentials
+   (API keys, tokens, bearer tokens, passwords, private keys) before writing any
+   record. A leaked credential in output is a build failure.
 
 ## How the work is organized
 
@@ -41,7 +48,7 @@ the templates in `~/Templates/` (`Goal.md`, `Issue.md`) for the file shape, or c
 the frontmatter pattern from any existing Milestone file. Each Issue needs an
 `## Acceptance Criteria` section with observable, testable checkboxes.
 
-Work the Milestones in order (M01 → M02 → M03). Within a Milestone, build a Goal at
+Work the Milestones in order (M01 → M02 → M03 → M04). Within a Milestone, build a Goal at
 a time, commit per Issue with a clear message, and only mark an Issue done when its
 acceptance criteria actually pass.
 
@@ -69,6 +76,8 @@ runs the cloud account and records the proofs.
 - `scout --root <folder>` crawls markdown, builds the graph, and answers recall
   queries by graph walk — with no vector dependency in `cargo tree`.
 - Write-back persistence works across sessions.
+- Conversation ingestion converts exports into redacted, dated markdown the crawler
+  indexes; recall reaches a fact stated only in an ingested conversation.
 - A prompt-submit hook injects recall automatically (ambient recall).
 - The dispatch seam has two working implementations: local/offline and
   Qwen-via-the-reasoning-service.

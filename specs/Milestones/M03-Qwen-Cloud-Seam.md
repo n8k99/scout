@@ -1,5 +1,5 @@
 ---
-title: M02-Qwen-Cloud-Seam
+title: M03-Qwen-Cloud-Seam
 type: "[[Milestone]]"
 icon: 🏔️
 Lifestage: "🌱 Seed"
@@ -16,7 +16,7 @@ created: 2026-06-20
 updated: 2026-06-20
 tags: [qwen, dispatch-seam, reasoning]
 ---
-# 🏔️M02-Qwen-Cloud-Seam
+# 🏔️M03-Qwen-Cloud-Seam
 
 ## Objective
 

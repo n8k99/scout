@@ -55,6 +55,9 @@ These are inherited from the engine Scout is carved out of and must hold:
    stateless and holds no memory between calls.
 4. **Portable / weightless.** The engine is near-dependency-free pure Rust and
    runs anywhere, including entirely on a cloud VM if a user chooses.
+5. **Secrets never persist.** Conversation ingestion redacts credentials (API
+   keys, tokens, bearer tokens, passwords, private keys) before writing any record.
+   A leaked credential in ingested output is a build failure, not a warning.
 
 ## Components
 
@@ -86,6 +89,30 @@ What it must NOT assume: any pre-existing Bastion vault, Bastion's settings
 directory, or any Bastion app config. Scout is self-contained. Ignore patterns
 come from a Scout config or sensible defaults, not `read_ignore_patterns` against
 a Bastion settings dir.
+
+### ④ The Ingestor — conversation scraper (local, offline pre-step)
+
+A local, offline tool that turns **past conversations** into memory. It converts
+conversation transcript exports — agent JSON/JSONL, common chat exports (e.g. a
+ChatGPT export) — into dated, wikilinked markdown records in the memory root, in
+the exact format the crawler (①) already indexes. There is no separate conversation
+store; conversations become ordinary nodes in the same graph.
+
+Responsibilities:
+
+- **Parse** transcripts from one or more export formats into per-conversation
+  records.
+- **Clean** boilerplate (system bootstraps, per-line timestamps) so the record
+  reads as the conversation.
+- **Redact** secrets before writing anything (Law 5). The reference pattern set is
+  the existing `agent_json_to_nexus.py` `SECRET_PATTERNS` (api keys, `Bearer`,
+  `sk-`, `gh*_`, `xox*-`, PEM private keys).
+- **Emit** a dated `YYYY-MM-DD - <title>.md` note with `[[wikilinks]]`; idempotent
+  over a time window (re-running does not duplicate).
+
+It runs offline and writes only to the local memory root — no transcript content
+leaves the device during ingest. Once written, these records are recalled by exactly
+the same graph walk as any other note.
 
 ### ② Reasoning service — stateless backend on Alibaba ECS
 
@@ -165,6 +192,21 @@ completion (← Qwen). Identical in shape to any hosted-LLM flow.
 - Index cache: optional `VaultIndex::load(path)` / save (bincode) for fast
   startup; always rebuildable from the markdown.
 
+## Memory sources
+
+Scout's memory is the union of three kinds of markdown node, all in the same graph,
+all indexed by the same crawler and reached by the same walk:
+
+1. **Hand-authored notes** — whatever the user already keeps (Obsidian, Logseq,
+   plain markdown).
+2. **Write-back records** — the dated, linked record Scout appends after each
+   exchange (§Persistence).
+3. **Ingested conversations** — past chats converted by the Ingestor (unit ④),
+   redacted at ingest.
+
+There is no privileged store and no per-source special-casing: a recall walk treats
+a hand-authored note, a prior answer, and a scraped conversation identically.
+
 ## Persistence & forgetting
 
 - **Accumulation:** write-back appends a dated, wikilinked record per exchange.
@@ -193,6 +235,7 @@ completion (← Qwen). Identical in shape to any hosted-LLM flow.
 | Requirement | Satisfied by |
 | --- | --- |
 | Persistent memory accumulating experience | Write-back into the local memory root (§Persistence) |
+| Memory from past conversations | The Ingestor converts redacted conversation exports into graph nodes (§Components ④) |
 | Recall across multi-turn / cross-session | Re-crawl + walk into prior dated records |
 | Recall within limited context windows | Ranker `TokenBudget` |
 | Timely forgetting of outdated info | Cascade/tier scoping + rank decay |
@@ -210,7 +253,10 @@ privacy-preserving by construction.
 
 ## Build plan (for the implementer)
 
-Phases front-load the parts outside our control and the new seams.
+Phases front-load the parts outside our control and the new seams. The
+authoritative, decomposed breakdown lives in `specs/` as the Project + Milestones
+(M01 carve-out, M02 conversation ingestion, M03 Qwen seam, M04 deploy + prove);
+the phases below are the narrative view.
 
 - **Phase 0 — De-risk the cloud (days 1–2).** Restore Alibaba account/billing
   (free quota already exhausted), spin up a throwaway ECS instance, make one
@@ -265,3 +311,8 @@ Phases front-load the parts outside our control and the new seams.
 - [ ] Repo carries an MIT license and a README with a one-command quickstart.
 - [ ] A prompt-submit hook injects Scout's recall slice automatically (ambient
       recall), demonstrated without an explicit "search memory" command.
+- [ ] The Ingestor converts a conversation export into dated, wikilinked markdown
+      that the crawler indexes; a recall reaches a fact stated only in an ingested
+      conversation.
+- [ ] Ingestion redacts known secret patterns before writing — verified by a test
+      that asserts no seeded credential appears in output.

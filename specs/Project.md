@@ -45,12 +45,19 @@ decoupled from Bastion's app config. Crawl any markdown root, build the graph,
 recall by graph walk, write back across sessions, and inject recall automatically
 via a prompt-submit hook. Offline/local dispatch only at this stage.
 
-### [[M02-Qwen-Cloud-Seam]] — Add the Qwen Cloud reasoning path *(Qwen)*
+### [[M02-Conversation-Ingestion]] — Add the conversation scraper *(Qwen)*
+
+Convert conversation exports (agent JSON/JSONL, common chat exports) into dated,
+**redacted**, wikilinked markdown in the memory root, so memory includes past
+conversations, not just hand-authored notes. The crawler indexes them with no
+special-casing.
+
+### [[M03-Qwen-Cloud-Seam]] — Add the Qwen Cloud reasoning path *(Qwen)*
 
 Add a second dispatch implementation that sends the assembled payload to a small
 stateless reasoning service which calls Qwen Cloud. Memory stays fully local.
 
-### [[M03-Deploy-And-Prove]] — Deploy on Alibaba Cloud and prepare the demo *(Qwen builds; human deploys)*
+### [[M04-Deploy-And-Prove]] — Deploy on Alibaba Cloud and prepare the demo *(Qwen builds; human deploys)*
 
 Make the reasoning service deployable on Alibaba ECS; build the synthetic-persona
 demo corpus; commit the architecture diagram; verify the README quickstart.
@@ -60,7 +67,7 @@ demo corpus; commit the architecture diagram; verify the README quickstart.
 Restore the Alibaba Cloud account and billing (free quota already spent), confirm a
 successful Qwen Cloud API call. This gates everything; do it first.
 
-### M04 — Demo & submit *(human)*
+### M05 — Demo & submit *(human)*
 
 Record the ECS deployment proof and the 3-minute demo video, write the optional
 blog post, and submit on Devpost — a day before the July 9, 2:00pm PDT deadline.
