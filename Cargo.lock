@@ -1481,6 +1481,8 @@ dependencies = [
  "clap",
  "ctrlc",
  "scout-core",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1500,6 +1502,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "slug",
+ "tempfile",
+]
+
+[[package]]
+name = "scout-harness"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "scout-core",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

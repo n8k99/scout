@@ -1,0 +1,15 @@
+[package]
+name = "scout-harness"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Harness integration library for Scout — exposes ambient recall as a single-handle API"
+
+[dependencies]
+scout-core = { path = "../scout-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+
+[dev-dependencies]
+tempfile = "3"

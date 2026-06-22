@@ -111,6 +111,130 @@ echo "your prompt" | ./hooks/scout-pre-submit.sh --root ~/notes
 The hook outputs a delimited `--- SCOUT RECALL ---` block that can be prepended to
 the outgoing context.
 
+## Harness integration (plugin)
+
+Scout can plug into any agent harness — Qwen Code, Claude Code, or a custom shell
+loop — via two integration paths that share the same engine:
+
+### 1. Library crate (Rust harnesses)
+
+Add `scout-harness` as a dependency in your project:
+
+```toml
+[dependencies]
+scout-harness = { path = "path/to/scout/crates/scout-harness" }
+```
+
+Then integrate ambient recall in two lines:
+
+```rust
+use scout_harness::RecallHandle;
+
+let handle = RecallHandle::new(std::path::PathBuf::from("~/notes"));
+
+// On every prompt — before the model sees it:
+let result = handle.recall(&prompt)?;
+let context = result.context_text();  // inject into system prompt
+
+// After the model answers — persist for future sessions:
+handle.writeback(&prompt, &answer)?;
+```
+
+`RecallHandle` is `Send + Sync` — safe to share across threads in async harnesses.
+
+### 2. CLI hook protocol (any language)
+
+For non-Rust harnesses, shell out to the scout CLI:
+
+```bash
+# Recall — outputs structured JSON to stdout
+scout recall "your prompt" --root ~/notes --format json
+# => {"query":"...","nodes":[{"path":"...","title":"...","score":0.9,"depth":1,"body":"..."}],"total_chars":1234,"node_count":3}
+
+# After the model answers — persist the exchange
+scout writeback --query "your prompt" --answer "the answer" --root ~/notes
+```
+
+**Hook pattern** (pseudocode for any harness):
+
+```
+on_prompt_submit(user_prompt):
+    json = run("scout recall", user_prompt, "--format", "json", "--root", NOTES_ROOT)
+    context = parse_json(json).nodes.map(format_node).join("\n")
+    injected_prompt = f"--- SCOUT RECALL ---\n{context}\n--- END RECALL ---\n{user_prompt}"
+    return model_answer(injected_prompt)
+
+on_model_answer(user_prompt, answer):
+    run("scout", "writeback", "--query", user_prompt, "--answer", answer, "--root", NOTES_ROOT)
+```
+
+The `--format json` output schema:
+
+| Field | Type | Description |
+|---|---|---|
+| `query` | string | The original query |
+| `nodes` | array | Ranked nodes within token budget |
+| `nodes[].path` | string | Absolute path to the source markdown file |
+| `nodes[].title` | string | Display title |
+| `nodes[].score` | float | Relevance score (0.0–1.0) |
+| `nodes[].depth` | int | Graph walk depth from seed (0 = seed) |
+| `nodes[].body` | string | Full body content |
+| `total_chars` | int | Total character count of all bodies |
+| `node_count` | int | Number of ranked nodes |
+
+Exit code 0 on success, non-zero on failure — suitable for hook error handling.
+
+### 3. Qwen Code native integration (ambient + memory replacement)
+
+Scout plugs directly into Qwen Code's `UserPromptSubmit` hook — firing on every
+prompt, injecting graph-walk recall context before the model sees the message.
+This replaces Qwen Code's `MEMORY.md` loading as the primary memory mechanism:
+every prompt triggers a fresh walk of your wikilink graph, surfacing the most
+relevant notes regardless of what's in `MEMORY.md`.
+
+**Setup:**
+
+1. Build the release binary: `cargo build --release`
+2. Add the hook to `~/.qwen/settings.json`:
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/scout/hooks/qwen-recall-hook.sh",
+            "name": "scout-recall",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+3. (Optional) Set `SCOUT_ROOT` in your environment to control the corpus root:
+   - `SCOUT_ROOT=~` (default) — recall across your entire laptop
+   - `SCOUT_ROOT=~/notes` — recall scoped to a specific notes folder
+   - `SCOUT_BUDGET=8000` — increase the token budget (default: 4000 chars)
+
+**How it works:** On every prompt, `scout hook` reads the hook input JSON from
+stdin, runs recall against the wikilink graph, and returns the hook response with
+`additionalContext` — Qwen Code appends this to your prompt before the model sees it.
+
+**Write-back after answers:** The ambient hook injects recall context but doesn't
+auto-write-back (that would be slow on every prompt). Use `scout-harness` or the
+CLI `writeback` subcommand to persist exchanges after important turns:
+
+```bash
+# After a notable exchange:
+scout writeback --query "what was the user's question" \
+  --answer "the model's answer" --root ~/notes
+```
+
 ## How it works
 
 ```text

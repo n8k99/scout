@@ -57,7 +57,7 @@ impl Crawler {
     pub fn build(&self) -> Result<Index> {
         let files = self.discover_files(&self.config.root)?;
 
-        println!("Discovered {} markdown files", files.len());
+        eprintln!("Discovered {} markdown files", files.len());
 
         // Phase 1: Parallel file reading — extract metadata only (no bodies)
         // Read only first 8KB — enough for frontmatter + most wikilinks
@@ -91,7 +91,7 @@ impl Crawler {
             .collect();
 
         let read_count = progress.load(Ordering::Relaxed);
-        println!("Parsed {} of {} files ({:.0}% readable)", read_count, total, (read_count as f64 / total as f64) * 100.0);
+        eprintln!("Parsed {} of {} files ({:.0}% readable)", read_count, total, (read_count as f64 / total as f64) * 100.0);
 
         // Phase 2: Build parallel resolution map (title/id/stem → path)
         let resolution: HashMap<String, PathBuf> = parsed.par_iter()
@@ -127,7 +127,7 @@ impl Crawler {
             }
         }
 
-        println!("Added {} nodes to index", index.len());
+        eprintln!("Added {} nodes to index", index.len());
 
         // Phase 4: Parallel edge resolution using the shared resolution map
         let path_to_index: HashMap<PathBuf, String> = index.nodes()
@@ -179,14 +179,14 @@ impl Crawler {
             })
             .collect();
 
-        println!("Resolved {} edges", edges.len());
+        eprintln!("Resolved {} edges", edges.len());
 
         // Phase 5: Insert all edges
         for (source, target) in edges {
             index.add_edge(Edge::new(source, target));
         }
 
-        println!("Index built: {} nodes, {} edges", index.len(), index.edge_count());
+        eprintln!("Index built: {} nodes, {} edges", index.len(), index.edge_count());
         Ok(index)
     }
 

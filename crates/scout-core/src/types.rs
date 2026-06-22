@@ -302,7 +302,7 @@ impl Index {
 }
 
 /// A ranked node in a recall result.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RankedNode {
     pub path: PathBuf,
     pub score: f64,
@@ -312,7 +312,7 @@ pub struct RankedNode {
 }
 
 /// The assembled payload sent to reasoning.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Payload {
     /// Ranked nodes that fit within the token budget.
     pub ranked: Vec<RankedNode>,
@@ -387,7 +387,7 @@ impl Default for TokenBudget {
 }
 
 /// A seed match from query parsing.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SeedMatch {
     /// The node path that matched.
     pub path: PathBuf,

@@ -3,5 +3,6 @@ members = [
     "crates/scout-core",
     "crates/scout-cli",
     "crates/scout-server",
+    "crates/scout-harness",
 ]
 resolver = "2"

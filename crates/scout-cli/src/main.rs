@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 use scout_core::{ScoutConfig, DispatchType, crawl::Crawler, recall::Pipeline, persist::WriteBack, dispatch::{LocalDispatch, QwenDispatch, Dispatch}, watch::WatchLoop};
+use std::io::Read;
 use std::path::PathBuf;
 use std::fs;
 
@@ -8,6 +9,16 @@ use std::fs;
 enum DispatchArg {
     Local,
     Qwen,
+}
+
+/// Output format for recall results.
+#[derive(Clone, ValueEnum, Default)]
+enum OutputFormat {
+    /// Human-readable output (default)
+    #[default]
+    Text,
+    /// Machine-parseable JSON
+    Json,
 }
 
 #[derive(Parser)]
@@ -49,6 +60,10 @@ enum Commands {
         /// URL of the reasoning service (required when --dispatch qwen)
         #[arg(long)]
         service_url: Option<String>,
+
+        /// Output format
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
     },
     /// Show index statistics
     Status {
@@ -70,6 +85,31 @@ enum Commands {
         /// Memory root directory
         #[arg(short, long)]
         root: PathBuf,
+    },
+    /// Persist a query+answer exchange as a dated, wikilinked markdown record
+    Writeback {
+        /// The query/question
+        #[arg(long)]
+        query: String,
+
+        /// The answer/response
+        #[arg(long)]
+        answer: String,
+
+        /// Memory root directory
+        #[arg(short, long)]
+        root: PathBuf,
+    },
+    /// Qwen Code hook: read hook input JSON from stdin, recall, emit hook response JSON to stdout.
+    /// Designed for UserPromptSubmit hook — handles the full protocol.
+    Hook {
+        /// Memory root directory for ambient recall
+        #[arg(short, long)]
+        root: PathBuf,
+
+        /// Token budget (characters)
+        #[arg(short, long, default_value_t = 4000)]
+        budget: usize,
     },
 }
 
@@ -122,27 +162,48 @@ fn main() -> Result<()> {
             crawler.save_cache(&index)?;
             println!("Index built: {} nodes, {} edges", index.len(), index.edge_count());
         }
-        Commands::Recall { query, root, budget, dispatch, service_url } => {
+        Commands::Recall { query, root, budget, dispatch, service_url, format } => {
             let config = make_config(root.clone(), budget, &dispatch, &service_url);
             let crawler = Crawler::new(config.clone());
             let index = crawler.load_or_build()?;
-            println!("Index loaded: {} nodes, {} edges", index.len(), index.edge_count());
-            println!("Dispatch: {}", config.dispatch);
 
             let pipeline = Pipeline::new(config.clone());
             let payload = pipeline.run(&index, &query)?;
 
-            println!("Recall: {} nodes, {} chars", payload.ranked_len(), payload.total_text_len());
+            match format {
+                OutputFormat::Json => {
+                    let json_result = serde_json::json!({
+                        "query": query,
+                        "nodes": payload.ranked.iter().map(|n| {
+                            serde_json::json!({
+                                "path": n.path.to_string_lossy().to_string(),
+                                "title": n.title,
+                                "score": n.score,
+                                "depth": n.depth,
+                                "body": n.body,
+                            })
+                        }).collect::<Vec<_>>(),
+                        "total_chars": payload.total_text_len(),
+                        "node_count": payload.ranked.len(),
+                    });
+                    println!("{}", serde_json::to_string(&json_result)?);
+                }
+                OutputFormat::Text => {
+                    println!("Index loaded: {} nodes, {} edges", index.len(), index.edge_count());
+                    println!("Dispatch: {}", config.dispatch);
+                    println!("Recall: {} nodes, {} chars", payload.ranked_len(), payload.total_text_len());
 
-            // Use configured dispatch
-            let dispatch_impl = make_dispatch(&config);
-            let answer = dispatch_impl.answer(&payload, &query);
-            println!("\n--- Answer ---\n{}\n", answer);
+                    // Use configured dispatch
+                    let dispatch_impl = make_dispatch(&config);
+                    let answer = dispatch_impl.answer(&payload, &query);
+                    println!("\n--- Answer ---\n{}\n", answer);
 
-            // Write-back
-            let wb = WriteBack::new(root);
-            let path = wb.write_exchange(&query, &answer, &payload.referenced_paths())?;
-            println!("Write-back: {}", path.display());
+                    // Write-back
+                    let wb = WriteBack::new(root);
+                    let path = wb.write_exchange(&query, &answer, &payload.referenced_paths())?;
+                    println!("Write-back: {}", path.display());
+                }
+            }
         }
         Commands::Status { root } => {
             let config = ScoutConfig::new(root.clone());
@@ -201,6 +262,103 @@ fn main() -> Result<()> {
             thread.join().ok();
             let index = handle.stop();
             println!("Final index: {} nodes, {} edges", index.len(), index.edge_count());
+        }
+        Commands::Writeback { query, answer, root } => {
+            let wb = WriteBack::new(root);
+            let path = wb.write_exchange(&query, &answer, &[])?;
+            println!("Writeback: {}", path.display());
+        }
+        Commands::Hook { root, budget } => {
+            // Read Qwen Code hook input JSON from stdin
+            let mut hook_input = String::new();
+            std::io::stdin().read_to_string(&mut hook_input)?;
+
+            // Extract prompt text from the hook input JSON
+            let prompt: String = serde_json::from_str::<serde_json::Value>(&hook_input)
+                .ok()
+                .and_then(|v| v.get("prompt").and_then(|p| p.as_str()).map(|s| s.to_string()))
+                .unwrap_or_default();
+
+            // Build the hook response — empty context if no prompt
+            if prompt.trim().is_empty() {
+                let response = serde_json::json!({
+                    "decision": "allow",
+                    "hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit",
+                        "additionalContext": ""
+                    }
+                });
+                println!("{}", serde_json::to_string(&response)?);
+                return Ok(());
+            }
+
+            // Run recall
+            let config = ScoutConfig::new(root.clone()).with_budget(budget);
+            let crawler = Crawler::new(config.clone());
+            let index = match crawler.load_or_build() {
+                Ok(idx) => idx,
+                Err(e) => {
+                    // Index failed — return empty context silently
+                    let response = serde_json::json!({
+                        "decision": "allow",
+                        "hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit",
+                            "additionalContext": ""
+                        }
+                    });
+                    eprintln!("scout hook: index error: {e}");
+                    println!("{}", serde_json::to_string(&response)?);
+                    return Ok(());
+                }
+            };
+
+            let pipeline = Pipeline::new(config);
+            let payload = match pipeline.run(&index, &prompt) {
+                Ok(p) => p,
+                Err(e) => {
+                    let response = serde_json::json!({
+                        "decision": "allow",
+                        "hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit",
+                            "additionalContext": ""
+                        }
+                    });
+                    eprintln!("scout hook: recall error: {e}");
+                    println!("{}", serde_json::to_string(&response)?);
+                    return Ok(());
+                }
+            };
+
+            // Build the context text from recall results
+            let context_text = if payload.ranked.is_empty() {
+                String::new()
+            } else {
+                let mut out = String::new();
+                out.push_str("--- SCOUT RECALL ---\n");
+                out.push_str(&format!(
+                    "(recall: {} nodes, {} chars)\n\n",
+                    payload.ranked.len(),
+                    payload.total_text_len()
+                ));
+                for node in &payload.ranked {
+                    out.push_str(&format!(
+                        "## {} (score: {:.2}, depth: {})\nSource: {}\n\n{}\n---\n",
+                        node.title, node.score, node.depth, node.path.display(), node.body
+                    ));
+                }
+                out.push_str("--- END RECALL ---\n");
+                out
+            };
+
+            // Emit Qwen Code hook response JSON
+            let response = serde_json::json!({
+                "decision": "allow",
+                "hookSpecificOutput": {
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": context_text
+                }
+            });
+            println!("{}", serde_json::to_string(&response)?);
         }
     }
 

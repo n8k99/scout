@@ -1,7 +1,11 @@
 {
   "permissions": {
     "allow": [
-      "Bash(cargo tree)"
+      "Bash(cargo tree)",
+      "Bash(which *)",
+      "Bash(file *)",
+      "Bash(npm *)",
+      "Bash(npm prefix *)"
     ]
   },
   "$version": 4
