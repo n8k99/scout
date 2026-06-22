@@ -250,7 +250,7 @@ fn test_cross_session_recall() {
 #[test]
 fn test_token_budget_enforced() {
     let (_dir, root) = create_test_corpus();
-    let config = ScoutConfig::new(root).with_budget(500); // Very small budget
+    let config = ScoutConfig::new(root).with_budget(500); // 500 tokens ≈ 2000 chars
     let crawler = Crawler::new(config.clone());
     let index = crawler.build().unwrap();
 
@@ -258,8 +258,9 @@ fn test_token_budget_enforced() {
     let payload = pipeline.run(&index, "Architecture").unwrap();
 
     assert!(
-        payload.total_text_len() <= 500,
-        "Payload {} chars exceeds budget 500",
+        payload.token_estimate() <= 500,
+        "Payload {} tokens exceeds budget 500 (chars: {})",
+        payload.token_estimate(),
         payload.total_text_len()
     );
 }
@@ -609,10 +610,11 @@ It has a few lines of text so the body is not trivially small.
     let index = crawler.build().unwrap();
 
     // Budget that fits one note but not two — each note body is the full file content
-    // (frontmatter + title + body text ≈ 150-200 chars each)
-    let budget_bytes = 250;
+    // (frontmatter + title + body text ≈ 150-200 chars each ≈ 38-50 tokens each)
+    // 60 tokens ≈ 240 chars — fits one note (~150 chars / ~38 tokens) but not two (~300 chars / ~75 tokens)
+    let budget_tokens = 60;
     let config_tight = ScoutConfig::new(root.clone())
-        .with_budget(budget_bytes);
+        .with_budget(budget_tokens);
     let pipeline = Pipeline::new(config_tight);
     let payload = pipeline.run(&index, "fresh stale").unwrap();
 
@@ -711,5 +713,55 @@ This is from last week.
     assert!(
         !found_last_week,
         "Query 'yesterday' should NOT include last week's note"
+    );
+}
+
+// ============================================================================
+// CHANGE 5 tests: Token-based budget (chars/4 estimate)
+// ============================================================================
+
+/// CHANGE 5 test: Token budget counts tokens (chars/4), not raw characters.
+#[test]
+fn test_token_budget_counts_tokens_not_chars() {
+    let (_dir, root) = create_test_corpus();
+
+    let config = ScoutConfig::new(root.clone());
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    let pipeline = Pipeline::new(config);
+    let payload = pipeline.run(&index, "Architecture").unwrap();
+
+    // The token_estimate field should be present and approximately chars/4
+    let token_estimate = payload.token_estimate();
+    let chars = payload.total_text_len();
+    let expected_tokens = (chars as f64 / 4.0).ceil() as usize;
+
+    assert_eq!(
+        token_estimate, expected_tokens,
+        "Token estimate should be chars/4. Got {} tokens for {} chars (expected ~{})",
+        token_estimate, chars, expected_tokens
+    );
+}
+
+/// CHANGE 5 test: Token budget is configurable and enforced in tokens.
+#[test]
+fn test_token_budget_enforced_in_tokens() {
+    let (_dir, root) = create_test_corpus();
+
+    // 500 tokens = ~2000 chars
+    let config = ScoutConfig::new(root.clone()).with_budget(500);
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    let pipeline = Pipeline::new(config);
+    let payload = pipeline.run(&index, "Architecture").unwrap();
+
+    let token_estimate = payload.token_estimate();
+    assert!(
+        token_estimate <= 500,
+        "Payload {} tokens exceeds budget 500 (chars: {})",
+        token_estimate,
+        payload.total_text_len()
     );
 }

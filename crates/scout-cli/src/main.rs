@@ -184,6 +184,7 @@ fn main() -> Result<()> {
                             })
                         }).collect::<Vec<_>>(),
                         "total_chars": payload.total_text_len(),
+                        "token_estimate": payload.token_estimate(),
                         "node_count": payload.ranked.len(),
                     });
                     println!("{}", serde_json::to_string(&json_result)?);

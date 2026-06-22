@@ -31,7 +31,9 @@ impl std::fmt::Display for DispatchType {
 pub struct ScoutConfig {
     /// Root directory of the markdown corpus.
     pub root: PathBuf,
-    /// Token budget (characters) for recall assembly.
+    /// Token budget (tokens) for recall assembly.
+    /// Each token ≈ 4 characters (chars/4 estimate).
+    /// Default: 2000 tokens (~8000 chars).
     pub budget: usize,
     /// Maximum graph walk depth.
     pub max_depth: usize,
@@ -58,7 +60,7 @@ impl ScoutConfig {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            budget: 4000,
+            budget: 2000, // 2000 tokens ≈ 8000 chars via chars/4
             max_depth: 2,
             max_walk_nodes: 500,
             decay: 0.5,

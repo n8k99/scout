@@ -320,12 +320,15 @@ pub struct Payload {
     pub query: String,
     /// Total character count of all node bodies in the payload.
     pub total_text_len: usize,
+    /// Token estimate (chars / 4, ceiling).
+    pub token_estimate: usize,
 }
 
 impl Payload {
     pub fn new(ranked: Vec<RankedNode>, query: String) -> Self {
         let total_text_len = ranked.iter().map(|n| n.body.len()).sum();
-        Self { ranked, query, total_text_len }
+        let token_estimate = TokenBudget::chars_to_tokens(total_text_len);
+        Self { ranked, query, total_text_len, token_estimate }
     }
 
     /// Number of ranked nodes.
@@ -336,6 +339,11 @@ impl Payload {
     /// Total character count of ranked node bodies.
     pub fn total_text_len(&self) -> usize {
         self.total_text_len
+    }
+
+    /// Token estimate (chars / 4, ceiling).
+    pub fn token_estimate(&self) -> usize {
+        self.token_estimate
     }
 
     /// Paths of all referenced nodes (for write-back).
@@ -359,24 +367,32 @@ impl Payload {
 }
 
 /// Token budget configuration.
+/// Counts tokens via chars/4 estimate (no tokenizer dependency).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenBudget {
-    /// Maximum character count for the assembled payload.
-    pub max_chars: usize,
+    /// Maximum token count for the assembled payload.
+    /// Each token ≈ 4 characters (chars / 4, ceiling).
+    pub max_tokens: usize,
 }
 
 impl TokenBudget {
-    pub fn new(max_chars: usize) -> Self {
-        Self { max_chars }
+    pub fn new(max_tokens: usize) -> Self {
+        Self { max_tokens }
     }
 
     pub fn default_budget() -> Self {
-        Self { max_chars: 4000 }
+        Self { max_tokens: 2000 }
     }
 
-    /// Check if adding text would exceed the budget.
-    pub fn fits(&self, current_len: usize, additional_len: usize) -> bool {
-        current_len + additional_len <= self.max_chars
+    /// Convert character count to token estimate (chars / 4, ceiling).
+    pub fn chars_to_tokens(chars: usize) -> usize {
+        (chars as f64 / 4.0).ceil() as usize
+    }
+
+    /// Check if adding text would exceed the token budget.
+    pub fn fits(&self, current_chars: usize, additional_chars: usize) -> bool {
+        let total_chars = current_chars + additional_chars;
+        Self::chars_to_tokens(total_chars) <= self.max_tokens
     }
 }
 
