@@ -9,6 +9,7 @@ use scout_core::{
 };
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 /// Create a temporary test corpus in a temp directory.
 fn create_test_corpus() -> (tempfile::TempDir, PathBuf) {
@@ -358,5 +359,141 @@ fn test_orphan_has_no_walk_neighbors() {
     assert_eq!(
         payload.ranked_len(), 1,
         "Orphan should be the only result (no neighbors to walk to)"
+    );
+}
+
+// ============================================================================
+// CHANGE 1 tests: Importance ranking (backlink_mass + recency dominate depth)
+// ============================================================================
+
+/// Sets the modification time of a file to a specific point in the past.
+fn set_file_mtime(path: &PathBuf, age: Duration) {
+    let mtime = SystemTime::now().checked_sub(age).unwrap();
+    let mtime_std = std::time::SystemTime::from(mtime);
+    let ft = fs::FileTimes::new().set_modified(mtime_std);
+    let f = fs::File::options().write(true).open(path).unwrap();
+    f.set_times(ft).unwrap();
+}
+
+/// Builds a corpus designed to test importance vs distance ranking.
+///
+/// Structure:
+///   Leaf (old, no backlinks) → Hub (recent, many backlinks from spokes)
+///   spoke1, spoke2, spoke3, spoke4, spoke5 all link to Hub
+///
+/// Query "Leaf" makes Leaf a seed at depth 0, Hub at depth 1.
+/// With distance-only ranking: Leaf (1.0) > Hub (0.5)
+/// With importance ranking:    Hub (high backlink + recent) > Leaf (0 backlinks + old)
+fn create_importance_corpus() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+
+    // Leaf: old, no backlinks, links to Hub
+    fs::write(
+        root.join("leaf.md"),
+        r#"---
+title: Leaf
+---
+
+# Leaf
+
+A fresh, irrelevant leaf with no incoming links.
+
+It links to [[Hub]].
+"#,
+    )
+    .unwrap();
+
+    // Hub: the important note that should rank higher despite being depth 1
+    fs::write(
+        root.join("hub.md"),
+        r#"---
+title: Hub
+---
+
+# Hub
+
+The central hub that many notes link to.
+
+This is the important note about the topic.
+"#,
+    )
+    .unwrap();
+
+    // 5 spoke notes, all linking to Hub → gives Hub 5 backlinks
+    for i in 1..=5 {
+        fs::write(
+            root.join(format!("spoke{}.md", i)),
+            &format!(
+                r#"---
+title: Spoke {}
+---
+
+# Spoke {}
+
+A spoke note that links to the [[Hub]].
+"#,
+                i, i
+            ),
+        )
+        .unwrap();
+    }
+
+    // Make Leaf old (30 days ago) and Hub recent (now)
+    set_file_mtime(&root.join("leaf.md"), Duration::from_secs(30 * 24 * 3600));
+    // Hub is already recent (just written)
+
+    (dir, root)
+}
+
+/// CHANGE 1 test: A heavily-backlinked, recently-modified note at depth 1
+/// must outrank a freshly-irrelevant leaf at depth 0.
+#[test]
+fn test_importance_ranking_hub_over_leaf() {
+    let (_dir, root) = create_importance_corpus();
+    let config = ScoutConfig::new(root.clone());
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    // Verify setup: Hub has many backlinks, Leaf has none
+    let hub_backlinks = index.backlinks(&root.join("hub.md"));
+    let leaf_backlinks = index.backlinks(&root.join("leaf.md"));
+    assert!(
+        hub_backlinks.len() > leaf_backlinks.len(),
+        "Hub should have more backlinks ({}) than Leaf ({})",
+        hub_backlinks.len(),
+        leaf_backlinks.len()
+    );
+
+    let pipeline = Pipeline::new(config);
+    let payload = pipeline.run(&index, "Leaf").unwrap();
+
+    assert!(!payload.ranked.is_empty(), "Should return results for 'Leaf'");
+
+    // Find the positions of Hub and Leaf in the ranked results
+    let leaf_pos = payload
+        .ranked
+        .iter()
+        .position(|n| n.title == "Leaf");
+    let hub_pos = payload
+        .ranked
+        .iter()
+        .position(|n| n.title == "Hub");
+
+    assert!(leaf_pos.is_some(), "Leaf should be in results");
+    assert!(hub_pos.is_some(), "Hub should be in results");
+
+    let leaf_pos = leaf_pos.unwrap();
+    let hub_pos = hub_pos.unwrap();
+
+    assert!(
+        hub_pos < leaf_pos,
+        "Hub (backlink-rich, recent) must outrank Leaf (no backlinks, old). \
+         Hub is at position {}, Leaf is at position {}. \
+         Hub score: {:.3}, Leaf score: {:.3}",
+        hub_pos,
+        leaf_pos,
+        payload.ranked[hub_pos].score,
+        payload.ranked[leaf_pos].score,
     );
 }

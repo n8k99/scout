@@ -44,6 +44,14 @@ pub struct ScoutConfig {
     pub ignore_patterns: Vec<String>,
     /// Which dispatch implementation to use.
     pub dispatch: DispatchType,
+
+    // --- Importance ranking (CHANGE 1) ---
+    /// Half-life for recency decay in days. Notes older than this lose weight.
+    /// Default: 30 days. Set to 0 to disable recency weighting.
+    pub recency_half_life_days: f64,
+    /// Minimum recency weight floor (0.0..1.0). Very old notes never go below this.
+    /// Default: 0.25.
+    pub recency_floor: f64,
 }
 
 impl ScoutConfig {
@@ -56,6 +64,8 @@ impl ScoutConfig {
             decay: 0.5,
             ignore_patterns: default_ignore_patterns(),
             dispatch: DispatchType::Local,
+            recency_half_life_days: 30.0,
+            recency_floor: 0.25,
         }
     }
 
@@ -76,6 +86,16 @@ impl ScoutConfig {
 
     pub fn with_dispatch(mut self, dispatch: DispatchType) -> Self {
         self.dispatch = dispatch;
+        self
+    }
+
+    pub fn with_recency_half_life(mut self, days: f64) -> Self {
+        self.recency_half_life_days = days;
+        self
+    }
+
+    pub fn with_recency_floor(mut self, floor: f64) -> Self {
+        self.recency_floor = floor;
         self
     }
 
