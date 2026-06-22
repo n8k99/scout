@@ -275,7 +275,7 @@ diagram with component descriptions and data flow.
 
 ## Provenance
 
-Scout is carved out of the `bastion-brain` + `bastion-vault` engine — a weightless,
+Scout re-implements the `bastion-brain` + `bastion-vault` design from scratch — a weightless,
 graph-walk grounding system. The architecture was specified by one model;
 the implementation was built by **Qwen** for the Qwen Cloud Global AI Hackathon
 2026 (Track 1: MemoryAgent).

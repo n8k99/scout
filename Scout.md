@@ -43,7 +43,7 @@ is ship your whole memory to a server.
 
 ## Laws (non-negotiable constraints)
 
-These are inherited from the engine Scout is carved out of and must hold:
+These are inherited from the bastion-brain design and must hold:
 
 1. **No vectors.** Retrieval is a bounded walk of the wikilink graph. No embedding
    model, no vector DB, no ANN index. `cargo tree` must contain no inference
@@ -65,7 +65,7 @@ Three units, each with one job.
 
 ### ① Scout — the local memory binary (the edge client)
 
-Carved out of the existing `bastion-brain` + `bastion-vault` crates into one
+Carved out of the existing `bastion-brain` + `bastion-vault` design into one
 standalone, **root-agnostic** binary. This is the bulk of the product and it runs
 entirely on the user's machine.
 
@@ -73,13 +73,13 @@ Responsibilities:
 
 - **Crawl + index.** On first run, crawl a user-chosen markdown root
   (`--root`, default `$HOME` or a notes folder), build the resolution map and
-  backlink index. Reuses `bastion-vault::VaultIndex::build(root, patterns)` and
-  `walk_vault` — gitignore-aware via the `ignore` crate.
+  backlink index. Re-implements the `bastion-vault::VaultIndex::build(root, patterns)`
+  and `walk_vault` patterns — gitignore-aware via the `ignore` crate.
 - **Watch + re-index.** On file change, incrementally update the index
-  (`VaultIndex::update` / `index_file` / `deindex_file` already exist).
+  (`VaultIndex::update` / `index_file` / `deindex_file`).
 - **Recall.** Run pipeline stages 1–6: `parser → walker → cascade → ranker →
   assembler`, producing a token-budgeted `Payload` (ranked slice + persona). The
-  walker reaches the index through `bastion-brain`'s existing `Authority` seam.
+  walker reaches the index through Scout's own `Authority` seam.
 - **Write-back (persistence).** Stage 8: append the exchange as a dated, linked
   record into the memory root, so the next session remembers this turn. **This is
   the track's "persistent memory that accumulates experience" — and it stays 100%
@@ -126,9 +126,9 @@ the `Completion`.
 
 ### ③ The Qwen dispatch seam
 
-`bastion-brain` pipeline stage 7 ("skill dispatch") today shells out to a frontier
-CLI. Scout adds a **second implementation** of that seam: instead of a local CLI,
-POST the assembled `Payload` to unit ② and read back the `Completion`.
+`bastion-brain`'s pipeline stage 7 ("skill dispatch") is re-implemented as a pluggable
+seam: instead of a local CLI, POST the assembled `Payload` to unit ② and read back
+the `Completion`.
 
 This is the single point where edge meets cloud. Everything upstream is local;
 everything in the cloud is downstream of this one call. The seam is pluggable: a
@@ -143,8 +143,8 @@ talks; the relevant past surfaces on its own.
 
 This is already running in production. In the environment this spec was authored
 in, every user turn carries an injected block of *candidate memories* recalled by
-the underlying engine over the whole local graph — that block **is** `bastion-brain`
-output, produced by exactly the pipeline Scout packages. The integration is
+the underlying engine over the whole local graph — that block **is** the pipeline
+design that Scout re-implements. The integration is
 therefore not speculative; Scout's job is to make this hook portable to any user's
 markdown.
 
@@ -264,8 +264,8 @@ the phases below are the narrative view.
   *(Status 2026-06-22: billing restoration CLAIMED but UNVERIFIED — `~/Mail` shows
   no payment/recharge confirmation; latest Alibaba mail is "Free Quota Used Up",
   2026-06-20. Confirm in the Alibaba Console billing page before trusting access.)*
-- **Phase 1 — Carve out Scout (days 2–5).** New MIT repo. Extract `bastion-brain`
-  + `bastion-vault` into a standalone binary with `--root`, decoupled from Bastion
+- **Phase 1 — Implement Scout (days 2–5).** New MIT repo. Re-implement the `bastion-brain`
+  + `bastion-vault` design as a standalone binary with `--root`, decoupled from Bastion
   settings. Gate: `scout --root ./notes` crawls, builds the graph, answers a
   recall query via the existing local/offline dispatch.
 - **Phase 2 — The Qwen seam (days 5–8).** Add the second dispatch implementation
@@ -284,9 +284,8 @@ the phases below are the narrative view.
 1. **Alibaba billing/access** — existential; Phase 0 kills it early.
 2. **Qwen API shape** — token limits, auth, streaming vs. the Anthropic path;
    contained to the dispatch seam.
-3. **Carve-out dependency drag** — low; `bastion-brain`/`bastion-vault` are nearly
-   dependency-free, but watch the `Authority`-seam wiring that currently reaches
-   into the app.
+3. **Implementation fidelity** — low; the `bastion-brain`/`bastion-vault` design is nearly
+   dependency-free, but watch the `Authority`-seam wiring.
 
 ## Open decisions
 
