@@ -1,0 +1,19 @@
+# Build artifacts
+/target/
+**/*.rs.bk
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+
+# Scout cache
+.scout/
+
+# Test data caches (generated during tests, not committed)
+testdata/corpus/.scout/
+testdata/corpus/Scout/

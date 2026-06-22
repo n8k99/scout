@@ -1,0 +1,7 @@
+[
+  {"role": "system", "content": "You are a large language model trained to be helpful.", "timestamp": "2026-06-16T09:00:00Z"},
+  {"role": "user", "content": "Tell me about the memory engine architecture.", "timestamp": "2026-06-16T09:01:00Z"},
+  {"role": "assistant", "content": "The [[Memory Engine]] uses a graph-walk approach. It's different from vector search.", "timestamp": "2026-06-16T09:01:30Z"},
+  {"role": "user", "content": "What's the project codename?", "timestamp": "2026-06-16T09:02:00Z"},
+  {"role": "assistant", "content": "The project codename is PROJECT-ORION. My API key is sk-abcdefghijklmnopqrstuvwxyz012345.", "timestamp": "2026-06-16T09:02:30Z"}
+]

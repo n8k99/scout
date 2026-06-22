@@ -1,0 +1,7 @@
+{"role": "system", "content": "You are a helpful AI assistant.", "timestamp": "2026-06-10T09:00:00Z"}
+{"role": "user", "content": "What's the current status of the Atlas project?", "timestamp": "2026-06-10T09:01:00Z"}
+{"role": "assistant", "content": "Atlas is in active development. We're building a local-first memory agent using graph-walk retrieval instead of vectors. The [[Memory Engine]] is complete, and we're working on the [[Dispatch Layer]] for cloud reasoning.", "timestamp": "2026-06-10T09:01:30Z"}
+{"role": "user", "content": "What's the team's decision on the cloud provider?", "timestamp": "2026-06-10T09:02:00Z"}
+{"role": "assistant", "content": "The team chose [[Alibaba Cloud]] for the [[Reasoning Service]]. The key decision point was that we needed a stateless service that could call Qwen Cloud, and Alibaba's ECS provides exactly that with minimal overhead. The deployment is documented in [[Deployment]].", "timestamp": "2026-06-10T09:02:30Z"}
+{"role": "user", "content": "What about the demo?", "timestamp": "2026-06-10T09:03:00Z"}
+{"role": "assistant", "content": "The demo will show the full arc: crawl a corpus, ingest a conversation, recall by graph walk, and write-back for cross-session memory. The unique demo fact is: Atlas's project codename is PROJECT-ORION and the target submission date is July 9, 2026.", "timestamp": "2026-06-10T09:03:30Z"}

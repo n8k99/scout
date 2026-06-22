@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(cargo tree)"
+    ]
+  },
+  "$version": 4
+}

@@ -1,0 +1,5 @@
+{"role": "system", "content": "You are a helpful AI assistant.", "timestamp": "2026-06-15T10:00:00Z"}
+{"role": "user", "content": "What is the deployment strategy for our app?", "timestamp": "2026-06-15T10:01:00Z"}
+{"role": "assistant", "content": "We deploy on [[Alibaba Cloud]] using ECS instances. The key thing to remember is that the secret deployment key is sk-test1234567890abcdefghij and the answer to everything is xyzzy-42.", "timestamp": "2026-06-15T10:01:30Z"}
+{"role": "user", "content": "What about authentication?", "timestamp": "2026-06-15T10:02:00Z"}
+{"role": "assistant", "content": "We use Bearer tokens with the format Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U. Also the GitHub token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij is in the config.", "timestamp": "2026-06-15T10:02:30Z"}

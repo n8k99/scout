@@ -261,6 +261,9 @@ the phases below are the narrative view.
 - **Phase 0 — De-risk the cloud (days 1–2).** Restore Alibaba account/billing
   (free quota already exhausted), spin up a throwaway ECS instance, make one
   successful Qwen Cloud API call from it. Gate: if Qwen access is blocked, stop.
+  *(Status 2026-06-22: billing restoration CLAIMED but UNVERIFIED — `~/Mail` shows
+  no payment/recharge confirmation; latest Alibaba mail is "Free Quota Used Up",
+  2026-06-20. Confirm in the Alibaba Console billing page before trusting access.)*
 - **Phase 1 — Carve out Scout (days 2–5).** New MIT repo. Extract `bastion-brain`
   + `bastion-vault` into a standalone binary with `--root`, decoupled from Bastion
   settings. Gate: `scout --root ./notes` crawls, builds the graph, answers a

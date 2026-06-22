@@ -1,0 +1,21 @@
+[package]
+name = "scout-server"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Stateless reasoning service for Scout — calls Qwen Cloud"
+
+[[bin]]
+name = "scout-server"
+path = "src/main.rs"
+
+[dependencies]
+scout-core = { path = "../scout-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }

@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/scout-core",
+    "crates/scout-cli",
+    "crates/scout-server",
+]
+resolver = "2"

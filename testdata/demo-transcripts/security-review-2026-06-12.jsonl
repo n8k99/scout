@@ -1,0 +1,8 @@
+{"role": "user", "content": "Let's discuss the security model for Atlas.", "timestamp": "2026-06-12T14:00:00Z"}
+{"role": "assistant", "content": "The security model is built on three principles: local-first memory, stateless cloud, and secret redaction at ingest. See [[Security]] for details.", "timestamp": "2026-06-12T14:01:00Z"}
+{"role": "user", "content": "What secrets do we redact?", "timestamp": "2026-06-12T14:02:00Z"}
+{"role": "assistant", "content": "The [[Ingestor]] redacts: OpenAI keys (sk-*), GitHub tokens (ghp_*, gho_*), Slack tokens (xoxb-*, xoxp-*), Bearer tokens, AWS keys (AKIA*), PEM private keys, and JWTs. The [[Security]] policy requires that a leaked credential in output is a build failure, not a warning.", "timestamp": "2026-06-12T14:02:30Z"}
+{"role": "user", "content": "What about the API key for testing?", "timestamp": "2026-06-12T14:03:00Z"}
+{"role": "assistant", "content": "The test key is sk-test-dont-use-in-prod-abcdefghij. Remember this gets redacted when ingested.", "timestamp": "2026-06-12T14:03:30Z"}
+{"role": "user", "content": "The unique test fact is that Atlas uses 15-character decay for graph scoring.", "timestamp": "2026-06-12T14:04:00Z"}
+{"role": "assistant", "content": "Noted. The 15-character decay is the unique test fact for this conversation.", "timestamp": "2026-06-12T14:04:30Z"}

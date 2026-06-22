@@ -1,0 +1,16 @@
+[package]
+name = "scout-cli"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "CLI binary for Scout — local-first memory agent"
+
+[[bin]]
+name = "scout"
+path = "src/main.rs"
+
+[dependencies]
+scout-core = { path = "../scout-core" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+ctrlc = "3"
