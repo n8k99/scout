@@ -35,6 +35,9 @@ impl Pipeline {
         let walked = self.walk(index, &seeds);
 
         // Score by IMPORTANCE: signal_strength × backlink_mass × recency × decay^depth
+        // Wikilink seed nodes get a direct-reference multiplier so explicitly-targeted
+        // nodes outrank high-backlink neighbors (CHANGE 7).
+        let wikilink_seed_bonus = 1000.0;
         let mut scores: HashMap<PathBuf, (f64, usize, f64)> = HashMap::new();
         // (score, depth, seed_confidence)
 
@@ -43,8 +46,11 @@ impl Pipeline {
             let backlink_mass = index.backlinks(path).len() as f64 + 1.0;
             let recency_weight = self.recency_weight_for(path);
             let depth_dampener = self.config.decay.powi(*depth as i32);
+            // Direct wikilink seeds (confidence > 1.0 = explicit [[wikilink]]) get the bonus
+            let is_wikilink_seed = *seed_confidence > 1.0 && *depth == 0;
+            let seed_bonus = if is_wikilink_seed { wikilink_seed_bonus } else { 1.0 };
 
-            let score = signal_strength * backlink_mass * recency_weight * depth_dampener;
+            let score = signal_strength * backlink_mass * recency_weight * depth_dampener * seed_bonus;
 
             scores
                 .entry(path.clone())
@@ -153,22 +159,43 @@ impl Pipeline {
             } else {
                 link_target
             };
-            // Try to resolve the wikilink target
-            if let Some(resolved) = index.resolve(clean_target) {
+            // Try to resolve the wikilink target — exact match for explicit pointers,
+            // then falls back to "contains" match (title substring) if no exact hit.
+            if let Some(resolved) = index.resolve_exact(clean_target) {
                 if seen.insert(resolved.clone()) {
                     seeds.push(SeedMatch {
                         path: resolved,
-                        confidence: 1.2, // Higher than title match (1.0) — explicit pointer
+                        confidence: 1.2, // Explicit pointer — strongest signal
                     });
                 }
             } else {
-                // Fallback: find nodes that use this wikilink
-                for path in index.find_nodes_with_link(clean_target) {
-                    if seen.insert(path.clone()) {
-                        seeds.push(SeedMatch {
-                            path,
-                            confidence: 1.0,
-                        });
+                // Fallback: find nodes whose title contains the wikilink text
+                // (e.g. [[Orbis]] → "Religions of Orbis", "Building Orbis World")
+                // Still higher than a bare title match because it came from a wikilink.
+                let query_lower = clean_target.to_lowercase();
+                for node in index.nodes() {
+                    let title_lower = node.title.to_lowercase();
+                    if !query_lower.is_empty()
+                        && title_lower.len() >= query_lower.len()
+                        && title_lower.contains(&query_lower)
+                    {
+                        if seen.insert(node.path.clone()) {
+                            seeds.push(SeedMatch {
+                                path: node.path.clone(),
+                                confidence: 1.05, // Wikilink fallback — above title match (1.0)
+                            });
+                        }
+                    }
+                }
+                // Also check inverse links as last resort (no title matched)
+                if seen.is_empty() {
+                    for path in index.find_nodes_with_link(clean_target) {
+                        if seen.insert(path.clone()) {
+                            seeds.push(SeedMatch {
+                                path,
+                                confidence: 0.5,
+                            });
+                        }
                     }
                 }
             }

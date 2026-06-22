@@ -142,6 +142,7 @@ impl Index {
     }
 
     /// Resolve a wikilink target string to a file path.
+    /// Tries exact match first, then .md variant, then partial.
     pub fn resolve(&self, target: &str) -> Option<PathBuf> {
         let key = target.trim().to_lowercase();
         if key.is_empty() {
@@ -169,6 +170,30 @@ impl Index {
             if k.contains(&without_ext) || without_ext.contains(k) {
                 return Some(v.clone());
             }
+        }
+        None
+    }
+
+    /// Resolve a wikilink target with exact matching only.
+    /// Used for explicit [[wikilink]] queries where partial matches are wrong.
+    pub fn resolve_exact(&self, target: &str) -> Option<PathBuf> {
+        let key = target.trim().to_lowercase();
+        if key.is_empty() {
+            return None;
+        }
+        // Exact match only — no partial/substring
+        if let Some(path) = self.resolution.get(&key) {
+            return Some(path.clone());
+        }
+        // Try with .md suffix
+        let with_ext = format!("{}.md", key);
+        if let Some(path) = self.resolution.get(&with_ext) {
+            return Some(path.clone());
+        }
+        // Try without .md suffix
+        let without_ext = key.strip_suffix(".md").unwrap_or(&key);
+        if let Some(path) = self.resolution.get(without_ext) {
+            return Some(path.clone());
         }
         None
     }
