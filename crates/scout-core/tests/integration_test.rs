@@ -497,3 +497,134 @@ fn test_importance_ranking_hub_over_leaf() {
         payload.ranked[leaf_pos].score,
     );
 }
+
+// ============================================================================
+// CHANGE 2 tests: Timely forgetting — stale notes fall out of the slice
+// ============================================================================
+
+/// CHANGE 2 test: Given two otherwise-equal notes, the older one ranks lower
+/// and, past a staleness threshold, falls out of the assembled budget slice.
+#[test]
+fn test_timely_forgetting_stale_note_ranks_lower() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+
+    // Two notes with identical structure (no backlinks, same depth via same seed)
+    fs::write(
+        root.join("recent.md"),
+        r#"---
+title: Recent
+---
+
+# Recent
+
+This note was just created.
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        root.join("ancient.md"),
+        r#"---
+title: Ancient
+---
+
+# Ancient
+
+This note is very old.
+"#,
+    )
+    .unwrap();
+
+    // Make ancient really old (365 days)
+    set_file_mtime(&root.join("ancient.md"), Duration::from_secs(365 * 24 * 3600));
+    // recent.md is fresh
+
+    let config = ScoutConfig::new(root.clone());
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    let pipeline = Pipeline::new(config);
+    // Query matches both titles partially — both are seeds at depth 0
+    let payload = pipeline.run(&index, "recent ancient").unwrap();
+
+    assert!(!payload.ranked.is_empty());
+
+    let recent_pos = payload.ranked.iter().position(|n| n.title == "Recent");
+    let ancient_pos = payload.ranked.iter().position(|n| n.title == "Ancient");
+
+    assert!(recent_pos.is_some(), "Recent note should be in results");
+    assert!(ancient_pos.is_some(), "Ancient note should be in results (not fully forgotten yet)");
+
+    // Recent must outrank ancient (same backlinks=0, same depth=0, different recency)
+    assert!(
+        recent_pos.unwrap() < ancient_pos.unwrap(),
+        "Recent note must outrank ancient note. Recent pos: {}, Ancient pos: {}",
+        recent_pos.unwrap(),
+        ancient_pos.unwrap()
+    );
+}
+
+/// CHANGE 2 test: With a tight budget, the stale note falls out of the slice entirely.
+/// The recent note's higher score puts it first; the ancient note is pushed out.
+#[test]
+fn test_timely_forgetting_falls_out_of_slice() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+
+    // Two notes, same structure
+    fs::write(
+        root.join("fresh.md"),
+        r#"---
+title: Fresh
+---
+
+# Fresh
+
+This is a freshly created note with some content that takes up space.
+It has a few lines of text so the body is not trivially small.
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        root.join("stale.md"),
+        r#"---
+title: Stale
+---
+
+# Stale
+
+This is a stale note with identical content length to keep things fair.
+It has a few lines of text so the body is not trivially small.
+"#,
+    )
+    .unwrap();
+
+    // Make stale really old (2 years — well past recency_half_life of 30 days)
+    set_file_mtime(&root.join("stale.md"), Duration::from_secs(730 * 24 * 3600));
+
+    let config = ScoutConfig::new(root.clone());
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    // Budget that fits one note but not two — each note body is the full file content
+    // (frontmatter + title + body text ≈ 150-200 chars each)
+    let budget_bytes = 250;
+    let config_tight = ScoutConfig::new(root.clone())
+        .with_budget(budget_bytes);
+    let pipeline = Pipeline::new(config_tight);
+    let payload = pipeline.run(&index, "fresh stale").unwrap();
+
+    // Only the fresh note should be in the slice (stale fell out due to budget)
+    let has_fresh = payload.ranked.iter().any(|n| n.title == "Fresh");
+    let has_stale = payload.ranked.iter().any(|n| n.title == "Stale");
+
+    assert!(has_fresh, "Fresh note should be in results with tight budget");
+    assert!(!has_stale,
+        "Stale note should fall out of slice with tight budget due to recency penalty. \
+         Scores: fresh={:.3}, stale={:.3}",
+        payload.ranked.iter().find(|n| n.title == "Fresh").map(|n| n.score).unwrap_or(0.0),
+        payload.ranked.iter().find(|n| n.title == "Stale").map(|n| n.score).unwrap_or(0.0),
+    );
+}
