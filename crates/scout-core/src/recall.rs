@@ -2,14 +2,22 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use chrono::{Datelike, Duration, Local, NaiveDate};
+use regex::Regex;
 
 use crate::config::ScoutConfig;
 use crate::types::{Index, Payload, RankedNode, SeedMatch, TokenBudget};
 use anyhow::Result;
 use rayon::prelude::*;
+
+/// Cached regex for extracting [[wikilink]] targets from queries.
+fn wikilink_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap())
+}
 
 /// The full recall pipeline.
 pub struct Pipeline {
@@ -130,6 +138,41 @@ impl Pipeline {
     fn parse_query(&self, index: &Index, query: &str) -> Vec<SeedMatch> {
         let mut seeds: Vec<SeedMatch> = Vec::new();
         let mut seen: HashSet<PathBuf> = HashSet::new();
+
+        // CHANGE 7: Extract explicit [[wikilink]] targets FIRST — highest confidence.
+        // A wikilink in the query is a direct pointer to a specific node, stronger
+        // than a title substring match.
+        for cap in wikilink_re().captures_iter(query) {
+            let link_target = cap.get(1).unwrap().as_str().trim();
+            if link_target.is_empty() {
+                continue;
+            }
+            // Handle pipe syntax: [[target|display]]
+            let clean_target = if let Some((t, _)) = link_target.split_once('|') {
+                t.trim()
+            } else {
+                link_target
+            };
+            // Try to resolve the wikilink target
+            if let Some(resolved) = index.resolve(clean_target) {
+                if seen.insert(resolved.clone()) {
+                    seeds.push(SeedMatch {
+                        path: resolved,
+                        confidence: 1.2, // Higher than title match (1.0) — explicit pointer
+                    });
+                }
+            } else {
+                // Fallback: find nodes that use this wikilink
+                for path in index.find_nodes_with_link(clean_target) {
+                    if seen.insert(path.clone()) {
+                        seeds.push(SeedMatch {
+                            path,
+                            confidence: 1.0,
+                        });
+                    }
+                }
+            }
+        }
 
         // Common English stopwords — skip these as seed terms to avoid
         // matching noise titles on a large heterogeneous corpus.
@@ -412,16 +455,19 @@ fn extract_date_from_node(node: &crate::types::Node) -> Option<NaiveDate> {
     None
 }
 
-/// Map seed confidence to a signal strength band (1..=4).
+/// Map seed confidence to a signal strength band (1..=5).
 /// Stronger seed matches produce higher signal, amplifying the importance score.
+/// Explicit [[wikilink]] pointers get the top band.
 fn seed_confidence_to_signal(confidence: f64) -> f64 {
-    if confidence >= 0.9 {
-        4.0
+    if confidence >= 1.1 {
+        5.0 // Explicit [[wikilink]] — strongest signal
+    } else if confidence >= 0.9 {
+        4.0 // Title match — very strong
     } else if confidence >= 0.7 {
-        3.0
+        3.0 // Resolved link — strong
     } else if confidence >= 0.4 {
-        2.0
+        2.0 // Inverse link match — moderate
     } else {
-        1.0
+        1.0 // Fallback — weak
     }
 }

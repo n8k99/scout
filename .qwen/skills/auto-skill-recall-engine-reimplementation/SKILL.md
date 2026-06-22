@@ -1,0 +1,78 @@
+---
+name: recall-engine-reimplementation
+description: TDD approach to re-implement a Rust recall/retrieval engine — replace distance-only ranking with importance-based ranking, add timely forgetting, temporal queries, token budget, and backfill assembly
+source: auto-skill
+extracted_at: '2026-06-22T10:15:00.000Z'
+---
+
+# Recall Engine Re-Implementation
+
+When re-implementing a recall/retrieval engine that previously used distance-only ranking, use this TDD-driven approach to close the gap with the design spec.
+
+## Core principle: Structural recall, not statistical
+
+Retrieval is a bounded walk of a hand-authored `[[wikilink]]` graph — no embeddings, no vector DB, no sidecar database, no model weights, no ANN index. These five Laws are non-negotiable.
+
+## Implementation order (6 changes, one atomic commit each)
+
+### CHANGE 1 (highest priority): Replace distance-only ranking with importance ranking
+
+**Before:** `score = decay^depth` — ranks purely by graph hop-distance ("nearest node wins").
+
+**After:** `score = signal_strength × backlink_mass × recency × decay^depth` where:
+- `signal_strength` — derived from seed match confidence (1.0 → 4.0, 0.8 → 3.0, 0.5 → 2.0, 0.3 → 1.0)
+- `backlink_mass` — `index.backlinks(path).len() + 1` (PageRank-proxy: heavily-linked notes rank higher)
+- `recency` — exponential decay from file mtime: `floor + (1-floor) × 0.5^(age/half_life)`
+- `decay^depth` — kept as mild distance dampener only (importance terms should dominate)
+
+**Config fields:** Add `recency_half_life_days` (default 30) and `recency_floor` (default 0.25) to config.
+
+**Test:** A heavily-backlinked, recently-modified note at depth 1 must outrank a leaf with no backlinks and old mtime at depth 0. Assert ordering, not just "it runs."
+
+**Walk carries seed confidence:** The BFS walk must carry `seed_confidence` through visited nodes so the ranker can compute signal_strength. Return type changes from `Vec<(PathBuf, usize)>` to `Vec<(PathBuf, usize, f64)>`.
+
+### CHANGE 2: Timely forgetting
+
+The recency_weight from CHANGE 1 is the mechanism. Add tests proving:
+1. Given two otherwise-equal notes, the older one ranks lower
+2. Past a staleness threshold with tight budget, the older note falls out of the assembled slice entirely
+
+Do NOT build a Daily→Weekly→Yearly compaction cascade — recency-by-mtime is sufficient.
+
+### CHANGE 3: Temporal query understanding
+
+**Phrase-table based, no NLP, no model.** Detect a small set of temporal phrases:
+- `today`, `yesterday`, `this week`, `last week`, `this month`
+- `X days ago` (digit or word numbers: "two days ago", "3 days ago")
+- `a couple of days ago`
+
+Map to a `[start_date, end_date]` window. When detected, scan all nodes for dated notes (filename `YYYY-MM-DD` prefix or frontmatter `date:` field) and add matching nodes as seeds (confidence ~0.6).
+
+**Test:** "what did I do yesterday" surfaces a note dated yesterday that is NOT wikilink-reachable from the query terms.
+
+### CHANGE 4: Assembler backfill
+
+**Before:** Greedy first-fit that STOPS when the next body exceeds budget.
+
+**After:** Skip the over-budget node but KEEP scanning, letting smaller lower-ranked notes backfill the remaining budget. Preserve descending-score order for what IS included.
+
+**Test:** With a budget that fits notes #1 and #3 but not the large #2, assert the slice contains #1 and #3.
+
+### CHANGE 5: Token-based budget
+
+Count tokens via `chars / 4` ceiling (pure function, no tokenizer dependency). Default ~2000 tokens. Update the assembler and `--format json` output (keep `total_chars` but add `token_estimate`).
+
+**Test:** Token estimate equals `chars/4` ceiling; budget enforced in tokens.
+
+### CHANGE 6: Provenance honesty
+
+If the engine is a clean re-implementation (not code reuse), fix all claims of "carved out of" or "reuses" to "re-implements the design." The code shares no crates with the original.
+
+## Key gotchas
+
+- **Hyphens in wikilink targets:** When cleaning query words for seed matching, trim leading/trailing punctuation but KEEP internal hyphens and underscores (`xyzzy-ingest-42` must not become `xyzzyingest42`)
+- **Stopwords filter:** Common English words ("about", "the", "is", "what") should not become seed matches — they match noise titles on large heterogeneous corpora. Filter them out before title/wikilink matching
+- **Crawler diagnostics to stderr:** All `println!` status messages in the crawler must become `eprintln!` — otherwise hook stdout is corrupted with status text mixed with JSON
+- **TokenBudget struct:** Rename `max_chars` → `max_tokens`; the `fits()` method converts chars to tokens internally via `chars_to_tokens()`
+- **Payload carries token_estimate:** Add `token_estimate` field to Payload, computed at construction via `TokenBudget::chars_to_tokens(total_text_len)`
+- **One commit per change:** Each change is atomic with its own test(s), commit message, and passes `cargo build + cargo test` independently

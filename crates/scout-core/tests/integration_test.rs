@@ -765,3 +765,116 @@ fn test_token_budget_enforced_in_tokens() {
         payload.total_text_len()
     );
 }
+
+// ============================================================================
+// CHANGE 7 tests: Wikilink syntax in query = strongest seed pointer
+// ============================================================================
+
+/// CHANGE 7 test: A `[[wikilink]]` query must outrank a title substring match.
+/// When the user explicitly writes [[Architecture]], that's a direct pointer
+/// — stronger than "architecture" appearing in the query by substring.
+#[test]
+fn test_wikilink_query_is_strongest_seed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+
+    // Two notes: "Arch" and "Architecture"
+    fs::write(
+        root.join("arch.md"),
+        r#"---
+title: Arch
+---
+
+# Arch
+
+A short note. Architecture is mentioned in passing.
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        root.join("architecture.md"),
+        r#"---
+title: Architecture
+---
+
+# Architecture
+
+The main architecture design document.
+"#,
+    )
+    .unwrap();
+
+    let config = ScoutConfig::new(root.clone());
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    // Query with wikilink syntax — explicitly pointing at Architecture
+    let pipeline = Pipeline::new(config.clone());
+    let payload = pipeline.run(&index, "[[Architecture]]").unwrap();
+
+    assert!(!payload.ranked.is_empty());
+
+    // Architecture (the direct wikilink target) must be at rank 1
+    assert_eq!(
+        payload.ranked[0].title, "Architecture",
+        "[[Architecture]] query should rank Architecture first. \
+         Got: {} at rank 1 with score {:.3}",
+        payload.ranked[0].title, payload.ranked[0].score
+    );
+
+    // The wikilink-targeted node should outrank "Arch" (which matches by substring "architecture" in body)
+    if payload.ranked.len() > 1 {
+        let arch_score = payload.ranked.iter()
+            .find(|n| n.title == "Arch").map(|n| n.score).unwrap_or(0.0);
+        let architecture_score = payload.ranked.iter()
+            .find(|n| n.title == "Architecture").map(|n| n.score).unwrap_or(0.0);
+        assert!(
+            architecture_score > arch_score,
+            "[[Architecture]] should outrank Arch. Architecture: {:.3}, Arch: {:.3}",
+            architecture_score, arch_score
+        );
+    }
+}
+
+/// CHANGE 7 test: Bare word query ("architecture") vs wikilink query ("[[Architecture]]").
+/// The wikilink version should produce a higher score for the same target node.
+#[test]
+fn test_wikilink_scores_higher_than_bare_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+
+    fs::write(
+        root.join("deployment.md"),
+        r#"---
+title: Deployment
+---
+
+# Deployment
+
+How we deploy things.
+"#,
+    )
+    .unwrap();
+
+    let crawler = Crawler::new(ScoutConfig::new(root.clone()));
+    let index = crawler.build().unwrap();
+
+    // Bare word query
+    let payload_bare = Pipeline::new(ScoutConfig::new(root.clone()))
+        .run(&index, "Deployment").unwrap();
+    let bare_score = payload_bare.ranked.iter()
+        .find(|n| n.title == "Deployment").map(|n| n.score).unwrap_or(0.0);
+
+    // Wikilink query
+    let payload_wl = Pipeline::new(ScoutConfig::new(root.clone()))
+        .run(&index, "[[Deployment]]").unwrap();
+    let wl_score = payload_wl.ranked.iter()
+        .find(|n| n.title == "Deployment").map(|n| n.score).unwrap_or(0.0);
+
+    assert!(
+        wl_score > bare_score,
+        "[[Deployment]] (score {:.3}) must outrank bare 'Deployment' (score {:.3})",
+        wl_score, bare_score
+    );
+}
