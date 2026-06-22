@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use chrono::{Datelike, Duration, Local, NaiveDate};
+
 use crate::config::ScoutConfig;
 use crate::types::{Index, Payload, RankedNode, SeedMatch, TokenBudget};
 use anyhow::Result;
@@ -218,6 +220,22 @@ impl Pipeline {
             }
         }
 
+        // CHANGE 3: Temporal query handling — detect time phrases and seed dated notes.
+        if let Some(window) = detect_temporal_window(query) {
+            for node in index.nodes() {
+                if let Some(node_date) = extract_date_from_node(node) {
+                    if node_date >= window.start && node_date <= window.end {
+                        if seen.insert(node.path.clone()) {
+                            seeds.push(SeedMatch {
+                                path: node.path.clone(),
+                                confidence: 0.6, // Moderate confidence for date matches
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         seeds.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap());
         seeds
     }
@@ -282,6 +300,116 @@ impl Pipeline {
         result.sort_by_key(|(_, d, _)| *d);
         result
     }
+}
+
+/// CHANGE 3: Temporal window for date-based query filtering.
+struct TemporalWindow {
+    start: NaiveDate,
+    end: NaiveDate,
+}
+
+/// Detect a temporal phrase in the query and return the corresponding date window.
+/// Phrase-table based — no NLP, no model.
+fn detect_temporal_window(query: &str) -> Option<TemporalWindow> {
+    let lower = query.to_lowercase();
+    let today = Local::now().date_naive();
+
+    if lower.contains("yesterday") {
+        let d = today - Duration::days(1);
+        return Some(TemporalWindow { start: d, end: d });
+    }
+    if lower.contains("today") {
+        return Some(TemporalWindow { start: today, end: today });
+    }
+    if lower.contains("this week") {
+        let start = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+        return Some(TemporalWindow { start, end: today });
+    }
+    if lower.contains("last week") {
+        let this_week_start = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+        let last_week_end = this_week_start - Duration::days(1);
+        let last_week_start = last_week_end - Duration::days(6);
+        return Some(TemporalWindow { start: last_week_start, end: last_week_end });
+    }
+    if lower.contains("this month") {
+        let start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1)?;
+        return Some(TemporalWindow { start, end: today });
+    }
+
+    // "a couple of days ago", "two days ago", "2 days ago", "three days ago", "3 days ago"
+    if let Some(days) = extract_days_ago(&lower) {
+        let d = today - Duration::days(days);
+        return Some(TemporalWindow { start: d, end: d });
+    }
+
+    None
+}
+
+/// Extract a number of days from phrases like "X days ago" or "a couple of days ago".
+fn extract_days_ago(query: &str) -> Option<i64> {
+    if query.contains("a couple of days ago") || query.contains("couple days ago") {
+        return Some(2);
+    }
+
+    // Match patterns like "2 days ago", "3 day ago", "ten days ago"
+    let number_words = [
+        ("one", 1), ("two", 2), ("three", 3), ("four", 4), ("five", 5),
+        ("six", 6), ("seven", 7), ("eight", 8), ("nine", 9), ("ten", 10),
+    ];
+    for (word, days) in &number_words {
+        if query.contains(&format!("{} days ago", word)) || query.contains(&format!("{} day ago", word)) {
+            return Some(*days);
+        }
+    }
+
+    // Try to extract a digit
+    for token in query.split_whitespace() {
+        if let Ok(n) = token.parse::<i64>() {
+            // Check if this number is followed by "day/days ago"
+            if query.contains(&format!("{} day", n)) || query.contains(&format!("{} days", n)) {
+                if query.contains("ago") {
+                    return Some(n);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Extract a date from a node's filename (YYYY-MM-DD prefix) or frontmatter date field.
+fn extract_date_from_node(node: &crate::types::Node) -> Option<NaiveDate> {
+    // Try filename first: "2026-06-20 - meeting notes.md"
+    if let Some(stem) = node.path.file_stem() {
+        let stem = stem.to_string_lossy();
+        // Try to extract YYYY-MM-DD from the beginning of the filename
+        if stem.len() >= 10 {
+            let prefix = &stem[..10];
+            if let Ok(date) = NaiveDate::parse_from_str(prefix, "%Y-%m-%d") {
+                return Some(date);
+            }
+        }
+    }
+
+    // Try frontmatter date field from body
+    if let Some(body) = node.load_body() {
+        for line in body.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("date:") {
+                let date_str = trimmed.strip_prefix("date:")?.trim().trim_matches('"');
+                // Try ISO format first (2026-06-20T10:00:00Z or 2026-06-20)
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(date_str) {
+                    return Some(dt.date_naive());
+                }
+                // Try simple date format
+                if let Ok(date) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") {
+                    return Some(date);
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Map seed confidence to a signal strength band (1..=4).

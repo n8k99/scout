@@ -628,3 +628,88 @@ It has a few lines of text so the body is not trivially small.
         payload.ranked.iter().find(|n| n.title == "Stale").map(|n| n.score).unwrap_or(0.0),
     );
 }
+
+// ============================================================================
+// CHANGE 3 tests: Temporal query understanding
+// ============================================================================
+
+/// CHANGE 3 test: "what did I do yesterday" surfaces a note dated yesterday
+/// that is NOT wikilink-reachable from the query terms.
+#[test]
+fn test_temporal_query_yesterday_surfaces_dated_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+
+    // A note dated yesterday (not linked to anything)
+    let yesterday = chrono::Local::now() - chrono::Duration::days(1);
+    let yesterday_str = yesterday.format("%Y-%m-%d").to_string();
+    let filename = format!("{} - meeting notes.md", yesterday_str);
+    fs::write(
+        root.join(&filename),
+        &format!(
+            r#"---
+date: {}
+type: "[[Meeting]]"
+---
+
+# Meeting Notes
+
+The team discussed the [[Architecture]] redesign.
+Unique temporal fact: TEMP-YESTERDAY-XYZ.
+"#,
+            yesterday.to_rfc3339()
+        ),
+    )
+    .unwrap();
+
+    // A note dated last week (should NOT be returned for "yesterday")
+    let last_week = chrono::Local::now() - chrono::Duration::days(7);
+    let last_week_str = last_week.format("%Y-%m-%d").to_string();
+    fs::write(
+        root.join(format!("{} - old notes.md", last_week_str)),
+        &format!(
+            r#"---
+date: {}
+---
+
+# Old Notes
+
+This is from last week.
+"#,
+            last_week.to_rfc3339()
+        ),
+    )
+    .unwrap();
+
+    let config = ScoutConfig::new(root.clone());
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build().unwrap();
+
+    // "yesterday" query should surface the yesterday-dated note
+    // even though "yesterday" has no wikilink match to it
+    let pipeline = Pipeline::new(config);
+    let payload = pipeline.run(&index, "what did I do yesterday").unwrap();
+
+    // The yesterday-dated note should be in results
+    let found_yesterday = payload.ranked.iter().any(|n| {
+        n.path.to_string_lossy().contains(&yesterday_str)
+    });
+
+    assert!(
+        found_yesterday,
+        "Query 'yesterday' should surface the note dated {}. \
+         Got {} results: {:?}",
+        yesterday_str,
+        payload.ranked.len(),
+        payload.ranked.iter().map(|n| n.title.as_str()).collect::<Vec<_>>()
+    );
+
+    // The last-week note should NOT be in results (wrong temporal window)
+    let found_last_week = payload.ranked.iter().any(|n| {
+        n.path.to_string_lossy().contains(&last_week_str)
+    });
+    assert!(
+        !found_last_week,
+        "Query 'yesterday' should NOT include last week's note"
+    );
+}
