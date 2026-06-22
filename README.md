@@ -1,24 +1,42 @@
 # Scout
 
-**Point it at any folder of markdown and it becomes a local memory agent.**
+**A memory agent that thinks over the knowledge graph you already wrote.**
 
-Scout crawls a directory of markdown, treats the hand-authored `[[wikilink]]`
-graph *as* its database, and answers questions by walking that graph under a
-token budget. **No embeddings. No vector store. No sidecar database. No model
-weights of its own.** A frontier model does the reasoning; Scout does the remembering.
+Point Scout at any folder of markdown — your Obsidian, Logseq, or plain notes — and
+the hand-authored `[[wikilink]]` graph *becomes its memory*. It answers by **walking
+the links you drew yourself**, under a token budget, and surfaces the right note even
+when you never mention it by name. A frontier model does the reasoning; Scout does
+the remembering.
+
+**Structural recall, not statistical.** No embeddings. No vector store. No sidecar
+database. No model weights of its own — and no guessing from word-frequency. Scout
+retrieves over structure a human authored on purpose, across everything you've ever
+written.
 
 ## Why Scout is different
 
-Most "memory agents" embed your entire corpus and upload all of it into a cloud
-vector database — your memory lives in someone else's datacenter. Scout inverts that:
+Today's "memory agents" fall into two camps. Scout is neither:
 
+- **Vector-RAG memory** embeds your whole corpus and uploads it into a cloud vector
+  database — your memory lives in someone else's datacenter, retrieved by similarity
+  guesswork.
+- **Session-log memory** only remembers *its own transcript* of what you did in one
+  project — it can replay the conversation, but it can't reach the second brain you
+  spent years building.
+
+Scout does the real job from one place:
+
+- **It walks the graph you authored.** Retrieval is a bounded walk of your real
+  `[[wikilink]]` structure — deterministic, inspectable, grounded in links a person
+  drew on purpose, not cosine similarity over sentences.
+- **It works across your whole vault, not one session.** Every note, every prior
+  answer, every ingested conversation is one graph; a single recall can reach all of it.
 - **Your memory stays on your machine.** The graph and the retrieval pipeline run
-  locally. Nothing persistent ever leaves your device.
-- **Only the current turn's reasoning is rented from the cloud.** Scout assembles
-  a minimal, ranked, token-budgeted slice and sends *only that* to the model. The
-  cloud is stateless — it never sees your archive.
-
-It works on whatever markdown you already have — Obsidian, Logseq, or plain notes.
+  locally — nothing persistent ever leaves your device. Only the current turn's
+  ranked slice is rented to a model, and the cloud is stateless: it never sees your archive.
+- **It runs in any harness.** A prompt-submit hook makes recall *ambient* — the right
+  past surfaces on its own, before the model ever sees your message, in whatever tool
+  you work in.
 
 ## Prerequisites
 
