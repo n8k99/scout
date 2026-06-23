@@ -111,6 +111,8 @@ enum Commands {
         #[arg(short, long, default_value_t = 4000)]
         budget: usize,
     },
+    /// Interactive onboarding — configure corpus root, budget, and hook registration.
+    Setup,
 }
 
 fn make_config(root: PathBuf, budget: usize, dispatch: &DispatchArg, service_url: &Option<String>) -> ScoutConfig {
@@ -361,7 +363,186 @@ fn main() -> Result<()> {
             });
             println!("{}", serde_json::to_string(&response)?);
         }
+        Commands::Setup => {
+            run_setup()?;
+        }
     }
+
+    Ok(())
+}
+
+/// Interactive onboarding for new users.
+fn run_setup() -> Result<()> {
+    use std::io::Write;
+
+    println!();
+    println!("  ┌─────────────────────────────────────────────┐");
+    println!("  │  Scout — local-first memory agent           │");
+    println!("  │  Point me at your markdown, I'll remember.  │");
+    println!("  └─────────────────────────────────────────────┘");
+    println!();
+
+    // Question 1: Corpus root
+    println!("Where is your markdown? (This is where I'll build my memory index.)");
+    println!("  Examples: ~  (whole home directory), ~/notes, ~/Documents, custom path");
+    print!("  > ");
+    std::io::stdout().flush()?;
+    let mut root_input = String::new();
+    std::io::stdin().read_line(&mut root_input)?;
+    let root_input = root_input.trim().to_string();
+    let root = if root_input.is_empty() {
+        dirs::home_dir().expect("could not find home directory")
+    } else if root_input == "~" {
+        dirs::home_dir().expect("could not find home directory")
+    } else {
+        PathBuf::from(&root_input)
+    };
+
+    if !root.exists() {
+        println!("  Warning: {} does not exist. Creating it.", root.display());
+        fs::create_dir_all(&root)?;
+    }
+
+    println!("  → Corpus root: {}", root.display());
+    println!();
+
+    // Question 2: Token budget
+    println!("How much context should I inject per query? (token budget)");
+    println!("  Default: 2000 tokens (~8000 chars). More = richer context, slower recall.");
+    print!("  > ");
+    std::io::stdout().flush()?;
+    let mut budget_input = String::new();
+    std::io::stdin().read_line(&mut budget_input)?;
+    let budget: usize = budget_input.trim().parse().unwrap_or(2000);
+    println!("  → Budget: {} tokens", budget);
+    println!();
+
+    // Question 3: Cache location
+    let default_cache = root.join(".scout");
+    println!("Where should I store the index cache?");
+    println!("  Default: {} (inside corpus root)", default_cache.display());
+    print!("  > ");
+    std::io::stdout().flush()?;
+    let mut cache_input = String::new();
+    std::io::stdin().read_line(&mut cache_input)?;
+    let cache_dir = if cache_input.trim().is_empty() {
+        default_cache
+    } else {
+        PathBuf::from(cache_input.trim())
+    };
+    println!("  → Cache: {}", cache_dir.display());
+    println!();
+
+    // Question 4: Hook registration
+    let hook_script = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.join("hooks/qwen-recall-hook.sh")));
+
+    println!("Register Scout as a Qwen Code hook? (fires on every prompt)");
+    println!("  This means I'll automatically inject relevant memories before each query.");
+    print!("  [Y/n] > ");
+    std::io::stdout().flush()?;
+    let mut hook_input = String::new();
+    std::io::stdin().read_line(&mut hook_input)?;
+    let register_hook = hook_input.trim().is_empty()
+        || hook_input.trim().eq_ignore_ascii_case("y")
+        || hook_input.trim().eq_ignore_ascii_case("yes");
+
+    // Question 5: Qwen Code settings path
+    let settings_path = dirs::home_dir()
+        .map(|h| h.join(".qwen/settings.json"))
+        .unwrap_or_else(|| PathBuf::from("~/.qwen/settings.json"));
+
+    // Build the index
+    println!();
+    println!("Building index... This may take a moment.");
+    let config = ScoutConfig::new(root.clone())
+        .with_budget(budget);
+    let crawler = Crawler::new(config.clone());
+    let index = crawler.build()?;
+    crawler.save_cache(&index)?;
+
+    println!();
+    println!("  ✓ Index built: {} nodes, {} edges", index.len(), index.edge_count());
+    println!("  ✓ Cache saved: {}", config.cache_path().display());
+    println!();
+
+    // Register hook if requested
+    if register_hook {
+        // Find the hook script path
+        let hook_script_path = if let Some(ref script) = hook_script {
+            if script.exists() {
+                script.clone()
+            } else {
+                // Try relative to binary
+                let relative = PathBuf::from("hooks/qwen-recall-hook.sh");
+                if relative.exists() {
+                    relative
+                } else {
+                    println!("  ⚠ Hook script not found. Skipping registration.");
+                    println!("    Expected: {}", script.display());
+                    PathBuf::new()
+                }
+            }
+        } else {
+            println!("  ⚠ Could not determine hook script path. Skipping registration.");
+            PathBuf::new()
+        };
+
+        if !hook_script_path.as_os_str().is_empty() {
+            // Register in Qwen Code settings
+            if settings_path.exists() {
+                let settings_content = fs::read_to_string(&settings_path)?;
+                let mut settings: serde_json::Value = serde_json::from_str(&settings_content)?;
+
+                // Add hook registration
+                let hooks = settings
+                    .as_object_mut()
+                    .and_then(|o| o.get_mut("hooks"))
+                    .and_then(|h| h.as_object_mut());
+
+                if let Some(hooks) = hooks {
+                    hooks.insert(
+                        "UserPromptSubmit".to_string(),
+                        serde_json::json!([{
+                            "hooks": [{
+                                "type": "command",
+                                "command": hook_script_path.to_string_lossy().to_string(),
+                                "name": "scout-recall",
+                                "timeout": 30000
+                            }]
+                        }]),
+                    );
+                } else if let Some(obj) = settings.as_object_mut() {
+                    obj.insert(
+                        "hooks".to_string(),
+                        serde_json::json!({
+                            "UserPromptSubmit": [{
+                                "hooks": [{
+                                    "type": "command",
+                                    "command": hook_script_path.to_string_lossy().to_string(),
+                                    "name": "scout-recall",
+                                    "timeout": 30000
+                                }]
+                            }]
+                        }),
+                    );
+                }
+
+                let updated = serde_json::to_string_pretty(&settings)?;
+                fs::write(&settings_path, updated)?;
+                println!("  ✓ Hook registered in {}", settings_path.display());
+            } else {
+                println!("  ⚠ Qwen Code settings not found at {}", settings_path.display());
+                println!("    Start Qwen Code once to create settings, then run `scout setup` again.");
+            }
+        }
+    }
+
+    println!();
+    println!("  Setup complete. Try:");
+    println!("    scout recall \"[[SomeTopic]]\" --root {}", root.display());
+    println!();
 
     Ok(())
 }

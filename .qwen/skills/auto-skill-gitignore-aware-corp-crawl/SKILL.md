@@ -1,62 +1,33 @@
 ---
 name: gitignore-aware-corp-crawl
-description: Scout respects .gitignore by default — user's ~/.gitignore with /* + selective un-ignores excludes Documents/ from ~ corpus crawl
+description: Scout does NOT follow .gitignore — only hidden dotfiles and build bloat are excluded
 source: auto-skill
-extracted_at: '2026-06-22T23:04:25.635Z'
+extracted_at: '2026-06-23T06:16:12.177Z'
 ---
 
-# Gitignore-Aware Corpus Crawl
+# Gitignore-Aware Corpus Crawl (CORRECTED)
 
-Scout uses the `ignore` crate to respect `.gitignore` during filesystem crawls (Law 2: no sidecar DB). This means Scout only indexes files that `git` would consider unignored.
+**Scout does NOT respect `.gitignore`.** The `WalkBuilder` is configured with `git_ignore(false)`.
 
-## The Gotcha
+## The Actual Behavior
 
-User's `~/.gitignore` has this pattern:
-
-```
-# Ignore everything by default
-/*
-
-# Un-ignore GOTCHA framework
-!.gitignore
-!CLAUDE.md
-!goals/
-!tools/
-!memory/
-...
-
-# Explicitly ignored user directories
-Documents/
-Pictures/
-Videos/
-Music/
-Public/
+```rust
+walker
+    .git_ignore(false)      // ← .gitignore is IGNORED
+    .hidden(true)           // ← Only dotfiles excluded (.env, .helix, .claude, etc.)
+    .require_git(false);
 ```
 
-When `scout init --root ~` or the hook runs with `SCOUT_ROOT=~`, **Documents/ is excluded** from the index. Files like `~/Documents/D&D/chronicles/realms/Factions/Major Arcana/The World.md` won't appear in recall results.
+The crawler skips only:
+- **Hidden dotfiles** — files/directories starting with `.` (e.g. `.env`, `.helix`, `.claude`)
+- **Build bloat** — hardcoded skip list: `node_modules`, `target`, `dist`, `.git`, `.obsidian`, `.scout`, `.cache`
 
-## How to Fix
+Everything else is crawled, regardless of `.gitignore` content. This means `Documents/`, `Pictures/`, `Public/` — even if gitignored — are fully indexed.
 
-### Option 1: Gitignore override (recommended)
-Add to `~/.gitignore` under a Scout section:
+## Why This Was Confusing
 
-```
-# Scout corpus — crawl these directories regardless of git status
-!Documents/
-!Pictures/
-```
-
-### Option 2: Multiple corpus roots
-Set `SCOUT_ROOT` to include specific directories:
-
-```bash
-export SCOUT_ROOT=~/Documents/D\&D
-```
-
-Or build separate indices for different roots.
-
-### Option 3: No-gitignore flag (future)
-If Scout gains a `--no-gitignore` flag or `SCOUT_IGNORE_GITIGNORE=1` env var, it would crawl everything regardless of gitignore rules.
+The user's `~/.gitignore` has `Documents/` listed as ignored, but Scout **does not read it**. The confusion arose when testing with a stale index cache that was built before `git_ignore(false)` was verified. After rebuilding the cache, all files in gitignored directories appeared correctly.
 
 ## Key Principle
-Scout's gitignore respect is **by design** — it's a feature, not a bug. The crawl is deterministic and transparent. If a file isn't in the index, check gitignore first.
+
+Scout crawls the **entire data surface** except hidden dotfiles and build tool directories. The user said: "hidden files were to be left out" — meaning dotfiles only, NOT .gitignore directives.
