@@ -78,7 +78,15 @@ impl Pipeline {
             .filter(|(path, _, _)| index.get(path).is_some())
             .collect();
 
-        // Parallel body loading (batch read for top candidates)
+        // CHANGE 8: Wikilink-directed recall — the explicitly-targeted node(s)
+        // from a [[wikilink]] query are ALWAYS included first (body truncated if
+        // needed to fit budget), then remaining budget fills with neighbors.
+        let wikilink_seeds: HashSet<PathBuf> = walked.iter()
+            .filter(|(_, depth, conf)| *conf > 1.0 && *depth == 0)
+            .map(|(p, _, _)| p.clone())
+            .collect();
+
+        // Parallel body loading
         let bodies: HashMap<PathBuf, Option<String>> = candidates.par_iter()
             .map(|(path, _, _)| {
                 let body = index.get(path)
@@ -87,12 +95,67 @@ impl Pipeline {
             })
             .collect();
 
-        // Assemble ranked nodes within budget — backfill: skip over-budget nodes
-        // but keep scanning so smaller lower-ranked notes can fill the gap (CHANGE 4).
         let mut current_len = 0;
         let mut ranked_nodes = Vec::new();
+        let mut wikilink_count = 0;
 
+        // First pass: always include wikilink seed nodes (truncate body to fit budget)
+        for (path, score, depth) in &candidates {
+            if !wikilink_seeds.contains(path) {
+                continue;
+            }
+            if let Some(Some(body)) = bodies.get(path) {
+                let title = index.get(path)
+                    .map(|n| if n.title.is_empty() {
+                        crate::crawl::filename_title(&n.path)
+                    } else {
+                        n.title.clone()
+                    })
+                    .unwrap_or_else(|| crate::crawl::filename_title(path));
+
+                if budget.fits(current_len, body.len()) {
+                    // Fits entirely
+                    current_len += body.len();
+                    ranked_nodes.push(RankedNode {
+                        path: path.clone(),
+                        score: *score,
+                        depth: *depth,
+                        title,
+                        body: body.clone(),
+                    });
+                } else {
+                    // Truncate body to fit remaining budget
+                    let remaining = self.config.budget - TokenBudget::chars_to_tokens(current_len) * 4;
+                    if remaining > 0 {
+                        let truncated = truncate_to_budget(body, remaining);
+                        current_len += truncated.len();
+                        ranked_nodes.push(RankedNode {
+                            path: path.clone(),
+                            score: *score,
+                            depth: *depth,
+                            title,
+                            body: truncated,
+                        });
+                    } else {
+                        // Budget already exhausted — still include with empty body
+                        ranked_nodes.push(RankedNode {
+                            path: path.clone(),
+                            score: *score,
+                            depth: *depth,
+                            title,
+                            body: String::new(),
+                        });
+                    }
+                }
+                wikilink_count += 1;
+            }
+        }
+
+        // Second pass: backfill remaining budget with neighbors (CHANGE 4)
         for (path, score, depth) in candidates {
+            if wikilink_seeds.contains(&path) {
+                continue; // Already included
+            }
             if let Some(Some(body)) = bodies.get(&path) {
                 if budget.fits(current_len, body.len()) {
                     current_len += body.len();
@@ -111,7 +174,7 @@ impl Pipeline {
                         body: body.clone(),
                     });
                 }
-                // CHANGE 4: don't break — continue scanning for smaller nodes
+                // Continue scanning for smaller nodes (CHANGE 4 backfill)
             }
         }
 
@@ -170,14 +233,13 @@ impl Pipeline {
                 }
             } else {
                 // Fallback: find nodes whose title contains the wikilink text
-                // (e.g. [[Orbis]] → "Religions of Orbis", "Building Orbis World")
-                // Still higher than a bare title match because it came from a wikilink.
+                // (e.g. [[Orbis]] → "Religions of Orbis" — word boundary match ✓)
+                //      [[The World]] → "the world rises" — substring only, not standalone ✗
                 let query_lower = clean_target.to_lowercase();
                 for node in index.nodes() {
                     let title_lower = node.title.to_lowercase();
                     if !query_lower.is_empty()
-                        && title_lower.len() >= query_lower.len()
-                        && title_lower.contains(&query_lower)
+                        && title_lower.contains_word(&query_lower)
                     {
                         if seen.insert(node.path.clone()) {
                             seeds.push(SeedMatch {
@@ -497,4 +559,62 @@ fn seed_confidence_to_signal(confidence: f64) -> f64 {
     } else {
         1.0 // Fallback — weak
     }
+}
+
+/// Word-boundary substring match. Returns true if `word` appears as a
+/// whole word or phrase in `self`, bounded by non-alphanumeric chars.
+trait ContainsWord {
+    fn contains_word(&self, word: &str) -> bool;
+}
+
+impl ContainsWord for str {
+    fn contains_word(&self, word: &str) -> bool {
+        if word.is_empty() {
+            return false;
+        }
+        // Check if the word appears bounded by non-alnum chars or at string edges
+        if let Some(pos) = self.find(word) {
+            let before_ok = pos == 0 || !self.as_bytes()[pos - 1].is_ascii_alphanumeric();
+            let after_pos = pos + word.len();
+            let after_ok = after_pos >= self.len()
+                || !self.as_bytes()[after_pos].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// Truncate body text to fit within a character budget.
+/// Tries to break at a paragraph boundary first, then sentence, then word.
+fn truncate_to_budget(body: &str, max_chars: usize) -> String {
+    if body.len() <= max_chars {
+        return body.to_string();
+    }
+
+    // Try to find a clean break point
+    let truncate_at = body
+        // Paragraph boundary (double newline)
+        .match_indices("\n\n")
+        .map(|(i, _)| i)
+        .take_while(|&i| i < max_chars)
+        .last()
+        // Sentence boundary (. followed by space)
+        .or_else(|| {
+            body.match_indices(". ")
+                .map(|(i, _)| i + 2)
+                .take_while(|&i| i < max_chars)
+                .last()
+        })
+        // Word boundary (space)
+        .or_else(|| {
+            body[..max_chars]
+                .rfind(' ')
+                .filter(|&i| i > max_chars / 2)
+        })
+        .unwrap_or(max_chars);
+
+    let truncated = body[..truncate_at].to_string();
+    format!("{}\n\n[... truncated to fit context window ...]", truncated)
 }

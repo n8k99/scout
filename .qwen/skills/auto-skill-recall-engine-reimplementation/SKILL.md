@@ -68,6 +68,32 @@ Count tokens via `chars / 4` ceiling (pure function, no tokenizer dependency). D
 
 If the engine is a clean re-implementation (not code reuse), fix all claims of "carved out of" or "reuses" to "re-implements the design." The code shares no crates with the original.
 
+### CHANGE 7: [[wikilink]] in query = strongest seed pointer
+
+**Principle:** An explicit `[[wikilink]]` in the user's query is a **directed reference** — they're pointing at a specific node. This must outrank everything, including high-backlink hub neighbors.
+
+**Implementation:**
+1. Extract `[[wikilink]]` targets FIRST (before title matching) using a cached regex `\[\[([^\]]+)\]\]`
+2. Resolve with `index.resolve_exact()` — no substring matching for explicit pointers
+3. Exact match → confidence 1.2 (signal band 5.0)
+4. Title-contains fallback (e.g. `[[Orbis]]` → "Religions of Orbis") → confidence 1.05
+5. Apply a 1000× seed bonus in scoring: `if confidence > 1.0 && depth == 0 { score *= 1000.0 }`
+
+**The seed bonus only fires for explicit wikilink matches** — not for regular title matches (confidence 1.0) or resolved links (0.8). This ensures `[[Architecture]]` always outranks "architecture" as a bare word.
+
+**Add `resolve_exact()` to Index:** Exact match + .md variant only — no partial/substring. The regular `resolve()` still does partial matching for bare-word queries.
+
+**Tests:**
+- `[[Architecture]]` query ranks Architecture first over a note titled "Arch" (which matches by body substring)
+- `[[Deployment]]` scores higher than bare "Deployment" for the same target node
+
+## Known gaps
+
+### Wikilink seed body truncation (TODO)
+When a `[[wikilink]]` query resolves to a node whose body exceeds the token budget, the node is skipped entirely and smaller neighbors backfill instead. Example: `[[The World]]` (16KB body) with 8000-char budget returns zero context for the targeted node.
+
+**Fix needed:** When a wikilink seed (confidence > 1.0) would exceed budget, truncate its body to fit rather than skip. The user's explicit pointer should always appear in results, even if truncated.
+
 ## Key gotchas
 
 - **Hyphens in wikilink targets:** When cleaning query words for seed matching, trim leading/trailing punctuation but KEEP internal hyphens and underscores (`xyzzy-ingest-42` must not become `xyzzyingest42`)
