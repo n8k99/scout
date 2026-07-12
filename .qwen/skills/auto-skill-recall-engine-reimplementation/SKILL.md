@@ -87,12 +87,13 @@ If the engine is a clean re-implementation (not code reuse), fix all claims of "
 - `[[Architecture]]` query ranks Architecture first over a note titled "Arch" (which matches by body substring)
 - `[[Deployment]]` scores higher than bare "Deployment" for the same target node
 
-## Known gaps
+### CHANGE 8: Wikilink-directed recall — direct node + backfill
 
-### Wikilink seed body truncation (TODO)
-When a `[[wikilink]]` query resolves to a node whose body exceeds the token budget, the node is skipped entirely and smaller neighbors backfill instead. Example: `[[The World]]` (16KB body) with 8000-char budget returns zero context for the targeted node.
+When a `[[wikilink]]` appears in the query, the targeted node is **ALWAYS** included first regardless of budget. If the body exceeds the token budget, it's truncated at a paragraph/sentence/word boundary (with `[... truncated to fit context window ...]` suffix). Remaining budget fills with connected neighbors.
 
-**Fix needed:** When a wikilink seed (confidence > 1.0) would exceed budget, truncate its body to fit rather than skip. The user's explicit pointer should always appear in results, even if truncated.
+**Two-pass assembly:**
+1. First pass: wikilink seeds (confidence > 1.0, depth 0) always included — truncated if needed
+2. Second pass: neighbors backfill remaining budget (CHANGE 4 behavior preserved)
 
 ## Key gotchas
 
